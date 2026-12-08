@@ -13,13 +13,16 @@ public record Money(BigDecimal amount) implements Comparable<Money> {
 
     public Money {
         Objects.requireNonNull(amount, "Money amount cannot be null");
-        amount = amount.setScale(2, RoundingMode.HALF_UP);
         if (amount.compareTo(BigDecimal.ZERO) < 0) {
             throw new IllegalArgumentException("Money amount cannot be negative: " + amount);
         }
+        amount = amount.setScale(2, RoundingMode.HALF_UP);
     }
 
     public static Money of(double value) {
+        if (!Double.isFinite(value)) {
+            throw new IllegalArgumentException("Money amount must be finite: " + value);
+        }
         return new Money(BigDecimal.valueOf(value));
     }
 

@@ -1,6 +1,8 @@
 package com.lostslot.domain.model.valueobject;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Defines one of the 20 active 5x3 paylines (each array holds row index 0..2 for reels 0..4).
@@ -35,7 +37,16 @@ public record PaylineDefinition(int lineNumber, int[] rows, String colorHex) {
             throw new IllegalArgumentException("Payline number must be between 1 and 20");
         }
         if (rows == null || rows.length != GridMatrix.REELS) {
-            throw new IllegalArgumentException("Payline must specify exactly 5 row indices");
+            throw new IllegalArgumentException("Payline must specify exactly " + GridMatrix.REELS + " row indices");
+        }
+        Objects.requireNonNull(colorHex, "Payline colorHex cannot be null");
+        if (colorHex.isBlank()) {
+            throw new IllegalArgumentException("Payline colorHex cannot be blank");
+        }
+        for (int row : rows) {
+            if (row < 0 || row >= GridMatrix.ROWS) {
+                throw new IllegalArgumentException("Payline row index out of bounds [0, " + (GridMatrix.ROWS - 1) + "]: " + row);
+            }
         }
         rows = rows.clone();
     }
@@ -47,5 +58,28 @@ public record PaylineDefinition(int lineNumber, int[] rows, String colorHex) {
 
     public int rowAt(int reel) {
         return rows[reel];
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof PaylineDefinition that)) return false;
+        return lineNumber == that.lineNumber
+                && Arrays.equals(rows, that.rows)
+                && Objects.equals(colorHex, that.colorHex);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = Objects.hash(lineNumber, colorHex);
+        result = 31 * result + Arrays.hashCode(rows);
+        return result;
+    }
+
+    @Override
+    public String toString() {
+        return "PaylineDefinition[lineNumber=" + lineNumber
+                + ", rows=" + Arrays.toString(rows)
+                + ", colorHex=" + colorHex + "]";
     }
 }

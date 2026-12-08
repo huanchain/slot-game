@@ -7,13 +7,20 @@ import com.lostslot.domain.model.valueobject.Money;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class JackpotPoolTest {
 
     @Test
-    void growsOnWagerAndResetsClaimedTierToSeed() {
+    void growsOnWagerAndResetsOnlyClaimedTierToSeed() {
         JackpotPool pool = new JackpotPool();
         assertThat(pool.amountOf(JackpotTier.MINI)).isEqualTo(Money.of("50.00"));
         assertThat(pool.amountOf(JackpotTier.GRAND)).isEqualTo(Money.of("10000.00"));
@@ -28,6 +35,19 @@ class JackpotPoolTest {
         assertThat(award.tier()).isEqualTo(JackpotTier.MINI);
         assertThat(award.amount()).isEqualTo(Money.of("50.60"));
         assertThat(pool.amountOf(JackpotTier.MINI)).isEqualTo(Money.of("50.00"));
+        // Unclaimed tiers must stay intact
+        assertThat(pool.amountOf(JackpotTier.GRAND)).isEqualTo(Money.of("10000.40"));
+    }
+
+    @Test
+    void ignoresZeroWagerAndSupportsCustomInitialPools() {
+        JackpotPool pool = new JackpotPool(Map.of(JackpotTier.GRAND, Money.of("25000.00")));
+        assertThat(pool.amountOf(JackpotTier.GRAND)).isEqualTo(Money.of("25000.00"));
+        assertThat(pool.amountOf(JackpotTier.MINI)).isEqualTo(Money.of("50.00"));
+
+        pool.contributeFromWager(Money.ZERO);
+        assertThat(pool.amountOf(JackpotTier.GRAND)).isEqualTo(Money.of("25000.00"));
+        assertThat(pool.snapshot()).containsEntry(JackpotTier.GRAND, Money.of("25000.00"));
     }
 
     @Test
@@ -46,5 +66,36 @@ class JackpotPoolTest {
 
         assertThat(pool.amountOf(JackpotTier.MINI)).isEqualTo(Money.of("50.06"));
         assertThat(pool.amountOf(JackpotTier.GRAND)).isEqualTo(Money.of("10000.04"));
+    }
+
+    @Test
+    void remainsConsistentUnderConcurrentContributions() throws Exception {
+        JackpotPool pool = new JackpotPool();
+        int threads = 8;
+        int contributionsPerThread = 25; // 200 * $5.00 = $1,000 total wagered
+
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Callable<Void>> tasks = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                tasks.add(() -> {
+                    for (int i = 0; i < contributionsPerThread; i++) {
+                        pool.contributeFromWager(Money.of("5.00"));
+                    }
+                    return null;
+                });
+            }
+            for (Future<Void> f : executor.invokeAll(tasks)) {
+                f.get();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        // $1,000 * 0.6% = $6.00 MINI, 0.5% = $5.00 MINOR/MAJOR, 0.4% = $4.00 GRAND
+        assertThat(pool.amountOf(JackpotTier.MINI)).isEqualTo(Money.of("56.00"));
+        assertThat(pool.amountOf(JackpotTier.MINOR)).isEqualTo(Money.of("255.00"));
+        assertThat(pool.amountOf(JackpotTier.MAJOR)).isEqualTo(Money.of("1505.00"));
+        assertThat(pool.amountOf(JackpotTier.GRAND)).isEqualTo(Money.of("10004.00"));
     }
 }

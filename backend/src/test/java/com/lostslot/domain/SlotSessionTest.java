@@ -3,6 +3,7 @@ package com.lostslot.domain;
 import com.lostslot.domain.event.BalanceDepositedEvent;
 import com.lostslot.domain.event.DomainEvent;
 import com.lostslot.domain.event.FreeSpinsTriggeredEvent;
+import com.lostslot.domain.event.JackpotWonEvent;
 import com.lostslot.domain.event.SessionCreatedEvent;
 import com.lostslot.domain.event.SpinCompletedEvent;
 import com.lostslot.domain.exception.InsufficientBalanceException;
@@ -69,12 +70,13 @@ class SlotSessionTest {
     }
 
     @Test
-    void triggersFreeSpinsBlocksBetChangeAndEscalatesMultiplier() {
-        List<SymbolType> s1 = List.of(SCATTER, IDOL, ACE,  ACE, EXPLORER, KING);
-        List<SymbolType> s2 = List.of(QUEEN,   IDOL, KING, KING, EXPLORER, QUEEN);
-        List<SymbolType> s3 = List.of(SCATTER, IDOL, JACK, JACK, EXPLORER, ACE);
-        List<SymbolType> s4 = List.of(KING,    ACE,  QUEEN, QUEEN, ACE,    KING);
-        List<SymbolType> s5 = List.of(SCATTER, KING, JACK, JACK,  QUEEN,   ACE);
+    void triggersFreeSpinsRetriggersCapsMultiplierAt5xAndResetsAfterBonusEnds() {
+        // Stop 0: 3 SCATTERs + 3x IDOL; Stop 3: 3x EXPLORER win without scatters
+        List<SymbolType> s1 = List.of(SCATTER, IDOL, ACE,  ACE,   EXPLORER, KING);
+        List<SymbolType> s2 = List.of(QUEEN,   IDOL, KING, KING,  EXPLORER, QUEEN);
+        List<SymbolType> s3 = List.of(SCATTER, IDOL, JACK, JACK,  EXPLORER, ACE);
+        List<SymbolType> s4 = List.of(KING,    ACE,  QUEEN, QUEEN, ACE,     KING);
+        List<SymbolType> s5 = List.of(SCATTER, KING, JACK, JACK,  QUEEN,    ACE);
 
         ReelStripConfig strips = new ReelStripConfig(List.of(s1, s2, s3, s4, s5));
         SlotSession session = SlotSession.startNew(
@@ -82,35 +84,75 @@ class SlotSessionTest {
         session.pullDomainEvents();
         JackpotPool pool = new JackpotPool();
 
-        // Paid spin at stop 0 -> triggers 8 Free Spins with 2x multiplier
+        // Paid spin at stop 0 -> triggers 8 Free Spins at 2x multiplier
         SlotEngineService triggerEngine = new SlotEngineService(strips, fixedRng(0, 0.99));
         SlotSession.SpinExecution firstExec = session.playSpin(ctx ->
                 triggerEngine.spin(ctx.bet(), ctx.freeSpinUsed(), ctx.activeMultiplier(), pool));
-        SpinOutcome first = firstExec.outcome();
 
-        assertThat(first.freeSpinUsed()).isFalse();
-        assertThat(first.awardedFreeSpins()).isEqualTo(8);
+        assertThat(firstExec.outcome().freeSpinUsed()).isFalse();
+        assertThat(firstExec.outcome().awardedFreeSpins()).isEqualTo(8);
         assertThat(firstExec.sessionSnapshot().freeSpinsRemaining()).isEqualTo(8);
         assertThat(firstExec.sessionSnapshot().freeSpinMultiplier()).isEqualTo(2);
-
-        List<DomainEvent> events = firstExec.domainEvents();
-        assertThat(events).anyMatch(FreeSpinsTriggeredEvent.class::isInstance);
-        assertThat(events).anyMatch(SpinCompletedEvent.class::isInstance);
+        assertThat(firstExec.domainEvents()).anyMatch(FreeSpinsTriggeredEvent.class::isInstance);
 
         assertThatThrownBy(() -> session.changeBet(BetAmount.of(50.00)))
                 .isInstanceOf(InvalidBetException.class);
 
-        Money balanceBeforeFs = session.getBalance();
-        SlotEngineService fsEngine = new SlotEngineService(strips, fixedRng(3, 0.99));
-        SlotSession.SpinExecution secondExec = session.playSpin(ctx ->
-                fsEngine.spin(ctx.bet(), ctx.freeSpinUsed(), ctx.activeMultiplier(), pool));
-        SpinOutcome second = secondExec.outcome();
+        // Retrigger on Free Spin #1: uses 1 FS, wins + escalates 2x -> 3x, adds +8 FS (= 15 left)
+        SlotSession.SpinExecution retriggerExec = session.playSpin(ctx ->
+                triggerEngine.spin(ctx.bet(), ctx.freeSpinUsed(), ctx.activeMultiplier(), pool));
+        assertThat(retriggerExec.outcome().freeSpinUsed()).isTrue();
+        assertThat(retriggerExec.sessionSnapshot().freeSpinsRemaining()).isEqualTo(15);
+        assertThat(retriggerExec.sessionSnapshot().freeSpinMultiplier()).isEqualTo(3);
 
-        assertThat(second.freeSpinUsed()).isTrue();
-        assertThat(second.appliedMultiplier()).isEqualTo(2);
-        assertThat(secondExec.sessionSnapshot().freeSpinsRemaining()).isEqualTo(7);
-        assertThat(secondExec.sessionSnapshot().freeSpinMultiplier()).isEqualTo(3);
-        assertThat(secondExec.sessionSnapshot().balance()).isEqualTo(balanceBeforeFs.add(second.totalWin()));
+        // Play out remaining 15 free spins with winning outcomes -> caps at 5x, then resets to 1x at 0 left
+        SlotEngineService fsWinEngine = new SlotEngineService(strips, fixedRng(3, 0.99));
+        int peakMultiplier = 0;
+        for (int i = 0; i < 15; i++) {
+            SlotSession.SpinExecution exec = session.playSpin(ctx ->
+                    fsWinEngine.spin(ctx.bet(), ctx.freeSpinUsed(), ctx.activeMultiplier(), pool));
+            peakMultiplier = Math.max(peakMultiplier, exec.outcome().appliedMultiplier());
+        }
+
+        assertThat(peakMultiplier).isEqualTo(SlotSession.MAX_FREE_SPIN_MULTIPLIER);
+        assertThat(session.getFreeSpinsRemaining()).isZero();
+        assertThat(session.getFreeSpinMultiplier()).isEqualTo(1);
+
+        // Bet change is allowed again once Free Spins end
+        SlotSession.Snapshot changed = session.changeBet(BetAmount.of(50.00));
+        assertThat(changed.currentBet()).isEqualTo(BetAmount.of(50.00));
+    }
+
+    @Test
+    void capsSpinHistoryFifoAndMarksJackpotWonOnEvents() {
+        // 5 Wilds across middle row -> guaranteed jackpot win!
+        List<SymbolType> wildReel = List.of(ACE, WILD, KING);
+        ReelStripConfig wildStrips = new ReelStripConfig(List.of(wildReel, wildReel, wildReel, wildReel, wildReel));
+        SlotEngineService wildEngine = new SlotEngineService(wildStrips, fixedRng(0, 0.50));
+
+        // min maxHistorySize is clamped to 5
+        SlotSession session = SlotSession.startNew(
+                new PlayerId("vip"), Money.of("500.00"), BetAmount.of(5.00), 5);
+        session.pullDomainEvents();
+        JackpotPool pool = new JackpotPool();
+
+        SlotSession.SpinExecution jpExec = session.playSpin(ctx ->
+                wildEngine.spin(ctx.bet(), ctx.freeSpinUsed(), ctx.activeMultiplier(), pool));
+
+        assertThat(jpExec.domainEvents()).anyMatch(JackpotWonEvent.class::isInstance);
+        SpinCompletedEvent completed = jpExec.domainEvents().stream()
+                .filter(SpinCompletedEvent.class::isInstance)
+                .map(SpinCompletedEvent.class::cast)
+                .findFirst()
+                .orElseThrow();
+        assertThat(completed.jackpotWon()).isTrue();
+
+        // Execute 7 more spins -> history size must stay capped at 5
+        for (int i = 0; i < 7; i++) {
+            session.playSpin(ctx -> wildEngine.spin(ctx.bet(), ctx.freeSpinUsed(), ctx.activeMultiplier(), pool));
+        }
+        assertThat(session.getTotalSpins()).isEqualTo(8L);
+        assertThat(session.getHistory()).hasSize(5);
     }
 
     @Test
@@ -158,7 +200,6 @@ class SlotSessionTest {
             assertThat(totalCompletedEvents).isEqualTo(spinCount);
             SlotSession.Snapshot finalSnap = session.snapshot();
             assertThat(finalSnap.totalSpins()).isEqualTo(spinCount);
-            // Fundamental casino accounting invariant: starting - wagered + won == finalBalance
             Money expectedBalance = startingBalance.subtract(finalSnap.totalWagered()).add(finalSnap.totalWon());
             assertThat(finalSnap.balance()).isEqualTo(expectedBalance);
         } finally {

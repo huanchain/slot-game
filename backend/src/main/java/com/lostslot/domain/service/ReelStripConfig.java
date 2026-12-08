@@ -1,7 +1,9 @@
 package com.lostslot.domain.service;
 
+import com.lostslot.domain.model.valueobject.GridMatrix;
 import com.lostslot.domain.model.valueobject.SymbolType;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.lostslot.domain.model.valueobject.SymbolType.*;
@@ -15,10 +17,18 @@ public class ReelStripConfig {
     private final List<List<SymbolType>> reelStrips;
 
     public ReelStripConfig(List<List<SymbolType>> reelStrips) {
-        if (reelStrips == null || reelStrips.size() != 5) {
-            throw new IllegalArgumentException("ReelStripConfig requires exactly 5 reel strips");
+        if (reelStrips == null || reelStrips.size() != GridMatrix.REELS) {
+            throw new IllegalArgumentException("ReelStripConfig requires exactly " + GridMatrix.REELS + " reel strips");
         }
-        this.reelStrips = reelStrips.stream().map(List::copyOf).toList();
+        List<List<SymbolType>> copy = new ArrayList<>(GridMatrix.REELS);
+        for (int i = 0; i < reelStrips.size(); i++) {
+            List<SymbolType> strip = reelStrips.get(i);
+            if (strip == null || strip.size() < GridMatrix.ROWS) {
+                throw new IllegalArgumentException("Reel strip " + i + " must contain at least " + GridMatrix.ROWS + " symbols");
+            }
+            copy.add(List.copyOf(strip));
+        }
+        this.reelStrips = List.copyOf(copy);
     }
 
     public static ReelStripConfig defaultStrips() {

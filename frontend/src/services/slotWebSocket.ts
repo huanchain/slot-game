@@ -51,17 +51,19 @@ export class SlotWebSocketClient {
       this.ws = socket;
 
       socket.onopen = () => {
+        if (this.ws !== socket) return;
         this.reconnectAttempt = 0;
         this.callbacks.onStatusChange('connected');
         this.startHeartbeat();
       };
 
       socket.onmessage = (event) => {
+        if (this.ws !== socket) return;
         try {
           const envelope = JSON.parse(String(event.data)) as WsEnvelope;
           if (envelope.type === 'PONG') {
             const payload = envelope.payload as { clientTime?: number } | undefined;
-            if (payload?.clientTime) {
+            if (typeof payload?.clientTime === 'number' && payload.clientTime > 0) {
               this.callbacks.onLatency(Math.max(1, Date.now() - payload.clientTime));
             }
           }
@@ -72,6 +74,7 @@ export class SlotWebSocketClient {
       };
 
       socket.onclose = () => {
+        if (this.ws !== socket) return;
         this.stopHeartbeat();
         this.ws = null;
         if (this.manuallyClosed) {

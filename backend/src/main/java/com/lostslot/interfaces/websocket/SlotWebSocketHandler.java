@@ -1,5 +1,6 @@
 package com.lostslot.interfaces.websocket;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lostslot.application.command.DepositFundsCommand;
@@ -97,6 +98,8 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
                 default -> sendError(wsId, requestId, "UNSUPPORTED_ACTION",
                         "Client cannot send message type: " + type);
             }
+        } catch (JsonProcessingException ex) {
+            sendError(wsId, null, "INVALID_JSON", "Malformed JSON message payload");
         } catch (SessionMismatchException ex) {
             sendError(wsId, requestId, "SESSION_MISMATCH", ex.getMessage());
         } catch (RateLimitExceededException ex) {
