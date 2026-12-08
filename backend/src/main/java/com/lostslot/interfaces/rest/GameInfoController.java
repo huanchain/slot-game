@@ -2,6 +2,7 @@ package com.lostslot.interfaces.rest;
 
 import com.lostslot.application.dto.JackpotPoolView;
 import com.lostslot.application.dto.PaytableView;
+import com.lostslot.application.dto.RtpSpecView;
 import com.lostslot.application.service.SlotGameApplicationService;
 import com.lostslot.interfaces.websocket.WebSocketBroadcaster;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -44,5 +45,10 @@ public class GameInfoController {
     @GetMapping("/paytable")
     public PaytableView paytable() {
         return gameService.getPaytable();
+    }
+
+    @GetMapping("/rtp")
+    public RtpSpecView rtp() {
+        return gameService.getRtpSpec();
     }
 }

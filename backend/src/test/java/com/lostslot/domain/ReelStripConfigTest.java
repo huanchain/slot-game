@@ -13,11 +13,24 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ReelStripConfigTest {
 
     @Test
-    void defaultStripsContainFiveNonEmptyReelsWithAllSymbolTypes() {
+    void defaultStripsContainFiveBalanced56StopReelsWithCertifiedSymbolCounts() {
         ReelStripConfig config = ReelStripConfig.defaultStrips();
+        var counts = config.symbolCountsPerReel();
+        assertThat(counts).hasSize(5);
+
         for (int reel = 0; reel < 5; reel++) {
-            assertThat(config.stripLength(reel)).isGreaterThanOrEqualTo(30);
+            assertThat(config.stripLength(reel)).isEqualTo(56);
             assertThat(config.stripAt(reel)).contains(WILD, SCATTER, EXPLORER, IDOL, CHEST, AMULET, ACE, KING, QUEEN, JACK);
+            assertThat(counts.get(reel).get(WILD)).isEqualTo(3);
+            assertThat(counts.get(reel).get(SCATTER)).isEqualTo(2);
+            assertThat(counts.get(reel).get(EXPLORER)).isEqualTo(4);
+            assertThat(counts.get(reel).get(IDOL)).isEqualTo(4);
+            assertThat(counts.get(reel).get(CHEST)).isEqualTo(4);
+            assertThat(counts.get(reel).get(AMULET)).isEqualTo(5);
+            assertThat(counts.get(reel).get(ACE)).isEqualTo(7);
+            assertThat(counts.get(reel).get(KING)).isEqualTo(8);
+            assertThat(counts.get(reel).get(QUEEN)).isEqualTo(9);
+            assertThat(counts.get(reel).get(JACK)).isEqualTo(10);
         }
     }
 

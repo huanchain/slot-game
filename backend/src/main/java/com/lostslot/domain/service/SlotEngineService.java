@@ -221,9 +221,10 @@ public class SlotEngineService {
             return null;
         }
 
-        // Mystery Relic Jackpot chance scales smoothly with wager size (0.15% at $1 up to ~1.2% at $100)
-        double betFactor = Math.min(1.0, bet.totalBet().amount().doubleValue() / 100.0);
-        double triggerChance = 0.0015 + (0.0105 * betFactor);
+        // Mystery Relic Jackpot trigger scales strictly linearly with wager size so Jackpot RTP (~2.6%)
+        // is fair and invariant across all bet levels ($1 to $100).
+        double betDollars = bet.totalBet().amount().doubleValue();
+        double triggerChance = Math.min(0.05, betDollars * 0.000016);
         double roll = randomSource.nextDouble();
         if (roll >= triggerChance) {
             return null;

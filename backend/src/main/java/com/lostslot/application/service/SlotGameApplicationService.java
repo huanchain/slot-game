@@ -6,8 +6,10 @@ import com.lostslot.application.command.InitSessionCommand;
 import com.lostslot.application.command.UpdateBetCommand;
 import com.lostslot.application.dto.JackpotPoolView;
 import com.lostslot.application.dto.PaytableView;
+import com.lostslot.application.dto.RtpSpecView;
 import com.lostslot.application.dto.SessionStateView;
 import com.lostslot.application.dto.SpinResultView;
+import com.lostslot.domain.service.ReelStripConfig;
 import com.lostslot.domain.exception.SessionNotFoundException;
 import com.lostslot.domain.model.aggregate.JackpotPool;
 import com.lostslot.domain.model.aggregate.SlotSession;
@@ -115,6 +117,10 @@ public class SlotGameApplicationService {
 
     public PaytableView getPaytable() {
         return PaytableView.buildDefault();
+    }
+
+    public RtpSpecView getRtpSpec() {
+        return RtpSpecView.fromConfig(ReelStripConfig.defaultStrips());
     }
 
     public JackpotPoolView getJackpots() {

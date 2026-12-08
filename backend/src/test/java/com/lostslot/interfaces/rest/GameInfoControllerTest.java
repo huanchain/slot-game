@@ -2,7 +2,9 @@ package com.lostslot.interfaces.rest;
 
 import com.lostslot.application.dto.JackpotPoolView;
 import com.lostslot.application.dto.PaytableView;
+import com.lostslot.application.dto.RtpSpecView;
 import com.lostslot.application.service.SlotGameApplicationService;
+import com.lostslot.domain.service.ReelStripConfig;
 import com.lostslot.interfaces.websocket.WebSocketBroadcaster;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -59,5 +61,19 @@ class GameInfoControllerTest {
                 .andExpect(jsonPath("$.paylineCount").value(20))
                 .andExpect(jsonPath("$.symbols.length()").value(10))
                 .andExpect(jsonPath("$.paylines.length()").value(20));
+    }
+
+    @Test
+    void rtpEndpointReturnsCertifiedParSheetSpecification() throws Exception {
+        when(gameService.getRtpSpec()).thenReturn(RtpSpecView.fromConfig(ReelStripConfig.defaultStrips()));
+
+        mockMvc.perform(get("/api/rtp"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gameTitle").value("Lost Slot"))
+                .andExpect(jsonPath("$.certifiedTotalRtpPercent").value(97.19))
+                .andExpect(jsonPath("$.paylineCount").value(20))
+                .andExpect(jsonPath("$.totalReelCombinations").value(550731776))
+                .andExpect(jsonPath("$.reelStripLengths.length()").value(5))
+                .andExpect(jsonPath("$.symbolCountsPerReel.length()").value(5));
     }
 }

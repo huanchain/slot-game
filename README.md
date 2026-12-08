@@ -6,7 +6,8 @@ A real-time, server-authoritative **5×3, 20-Payline Slot Game** built with a **
 
 ![Lost Slot UI Design](docs/lost-slot-design.jpg)
 
-> Design reference: [Lost Slot on Behance](https://www.behance.net/gallery/258613897/Lost-Slot-?tracking_source=search_projects|slot&l=6)
+> Design reference: [Lost Slot on Behance](https://www.behance.net/gallery/258613897/Lost-Slot-?tracking_source=search_projects|slot&l=6)  
+> Full Math Model & PAR Sheet: **[docs/RTP.md](docs/RTP.md)** (**97.19% Certified RTP** across 1,000,000 simulated rounds, `GET /api/rtp`)
 
 ---
 
@@ -122,6 +123,7 @@ cd backend
 mvn spring-boot:run
 ```
 Health check: `GET http://localhost:8080/api/health`  
+RTP / PAR Sheet API: `GET http://localhost:8080/api/rtp`  
 WebSocket endpoint: `ws://localhost:8080/ws/slot`
 
 ### 2. Start the ReactJS Frontend (port `5173`)

@@ -224,7 +224,7 @@ class SlotEngineServiceTest {
                 List.of(IDOL,   CHEST,    AMULET)
         ));
 
-        // First nextDouble() = 0.0001 triggers Mystery Jackpot; second = tierRoll selects tier
+        // First nextDouble() = 0.00001 triggers Mystery Jackpot; second = tierRoll selects tier
         AtomicInteger call = new AtomicInteger(0);
         RandomSource triggerRng = new RandomSource() {
             @Override
@@ -234,7 +234,7 @@ class SlotEngineServiceTest {
 
             @Override
             public double nextDouble() {
-                return call.getAndIncrement() == 0 ? 0.0001 : tierRoll;
+                return call.getAndIncrement() == 0 ? 0.00001 : tierRoll;
             }
         };
 
