@@ -2,6 +2,12 @@
 
 A real-time, server-authoritative **5×3, 20-Payline Slot Game** built with a **ReactJS** frontend, a **Java 21 Domain-Driven Design (DDD)** backend, and bidirectional **WebSocket** communication.
 
+## Visual Design Reference
+
+![Lost Slot UI Design](docs/lost-slot-design.jpg)
+
+> Design reference: [Lost Slot on Behance](https://www.behance.net/gallery/258613897/Lost-Slot-?tracking_source=search_projects|slot&l=6)
+
 ---
 
 ## Architecture Overview
