@@ -7,7 +7,8 @@ A real-time, server-authoritative **5×3, 20-Payline Slot Game** built with a **
 ![Lost Slot UI Design](docs/lost-slot-design.jpg)
 
 > Design reference: [Lost Slot on Behance](https://www.behance.net/gallery/258613897/Lost-Slot-?tracking_source=search_projects|slot&l=6)  
-> Full Math Model & PAR Sheet: **[docs/RTP.md](docs/RTP.md)** (**97.19% Certified RTP** across 1,000,000 simulated rounds, `GET /api/rtp`)
+> Full Math Model & PAR Sheet: **[docs/RTP.md](docs/RTP.md)** (**97.19% Certified RTP** across 1,000,000 simulated rounds, `GET /api/rtp`)  
+> Deployment & CI/CD Guide: **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** (Docker Compose, GitHub Actions GHCR, Kubernetes, Render Blueprint)
 
 ---
 
@@ -142,6 +143,13 @@ npm install
 npm run dev
 ```
 Open **http://localhost:5173** in your browser. Vite automatically proxies `/ws/slot` and `/api` to `localhost:8080` (override with `VITE_WS_URL` if deploying separately).
+
+### Docker Compose (Production-Style Local Stack)
+```bash
+cp .env.example .env
+docker compose up --build -d
+```
+Open **http://localhost:3000** — see **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** for GitHub Actions CI/CD, Kubernetes (`deploy/k8s/`), and Render (`render.yaml`) instructions.
 
 ---
 
