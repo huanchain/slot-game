@@ -14,7 +14,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api")
-@CrossOrigin(originPatterns = "*")
+@CrossOrigin(originPatterns = "#{'${lostslot.websocket.allowed-origins:http://localhost:*,http://127.0.0.1:*}'.split(',')}")
 public class GameInfoController {
 
     private final SlotGameApplicationService gameService;

@@ -72,30 +72,34 @@ public record SessionStateView(
     }
 
     public static SessionStateView from(SlotSession session, JackpotPool jackpotPool) {
-        List<List<String>> gridCodes = session.getLastOutcome() != null
-                ? toGridCodes(session.getLastOutcome().grid())
+        return from(session.snapshot(), jackpotPool);
+    }
+
+    public static SessionStateView from(SlotSession.Snapshot snapshot, JackpotPool jackpotPool) {
+        List<List<String>> gridCodes = snapshot.lastOutcome() != null
+                ? toGridCodes(snapshot.lastOutcome().grid())
                 : DEFAULT_INITIAL_GRID;
 
         List<BigDecimal> allowed = BetAmount.ALLOWED_BETS.stream()
                 .map(m -> m.amount())
                 .toList();
 
-        List<SpinHistoryItemDto> historyDtos = session.getHistory().stream()
+        List<SpinHistoryItemDto> historyDtos = snapshot.history().stream()
                 .map(SpinHistoryItemDto::from)
                 .toList();
 
         return new SessionStateView(
-                session.getSessionId().value(),
-                session.getPlayerId().value(),
-                session.getBalance().amount(),
-                session.getCurrentBet().totalBet().amount(),
-                session.getCurrentBet().lineBet().amount(),
+                snapshot.sessionId().value(),
+                snapshot.playerId().value(),
+                snapshot.balance().amount(),
+                snapshot.currentBet().totalBet().amount(),
+                snapshot.currentBet().lineBet().amount(),
                 allowed,
-                session.getFreeSpinsRemaining(),
-                session.getFreeSpinMultiplier(),
-                session.getTotalSpins(),
-                session.getTotalWagered().amount(),
-                session.getTotalWon().amount(),
+                snapshot.freeSpinsRemaining(),
+                snapshot.freeSpinMultiplier(),
+                snapshot.totalSpins(),
+                snapshot.totalWagered().amount(),
+                snapshot.totalWon().amount(),
                 gridCodes,
                 JackpotPoolView.from(jackpotPool),
                 historyDtos

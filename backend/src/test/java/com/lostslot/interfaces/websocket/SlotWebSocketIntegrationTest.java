@@ -28,35 +28,52 @@ class SlotWebSocketIntegrationTest {
     private ObjectMapper objectMapper;
 
     @Test
-    void fullGameplayFlowWorksOverRealWebSocketConnection() throws Exception {
+    void fullGameplayFlowAndSecurityGuardsWorkOverRealWebSocketConnection() throws Exception {
         BlockingQueue<JsonNode> incoming = new LinkedBlockingQueue<>();
+        BlockingQueue<JsonNode> attackerIncoming = new LinkedBlockingQueue<>();
 
         StandardWebSocketClient client = new StandardWebSocketClient();
-        WebSocketSession wsSession = client.execute(new TextWebSocketHandler() {
-            @Override
-            protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
-                incoming.offer(objectMapper.readTree(message.getPayload()));
-            }
-        }, "ws://localhost:" + port + "/ws/slot").get(5, TimeUnit.SECONDS);
+        WebSocketSession wsSession = connect(client, incoming);
+        WebSocketSession attackerWs = connect(client, attackerIncoming);
 
         try {
             // 1. Initial JACKPOT_UPDATE pushed on connect
             JsonNode initialJackpot = waitForType(incoming, "JACKPOT_UPDATE");
             assertThat(initialJackpot.path("payload").path("grand").decimalValue())
                     .isGreaterThanOrEqualTo(new BigDecimal("10000.00"));
+            waitForType(attackerIncoming, "JACKPOT_UPDATE");
 
-            // 2. Initialize session
+            // 2. SPIN before SESSION_INIT must be cleanly rejected
+            wsSession.sendMessage(new TextMessage("""
+                    {"type":"SPIN","requestId":"req-uninit","payload":{}}
+                    """));
+            JsonNode uninitErr = waitForType(incoming, "ERROR");
+            assertThat(uninitErr.path("payload").path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+
+            // 3. Initialize victim session
             wsSession.sendMessage(new TextMessage("""
                     {"type":"SESSION_INIT","requestId":"req-1","payload":{"playerName":"Indiana"}}
                     """));
             JsonNode sessionState = waitForType(incoming, "SESSION_STATE");
             assertThat(sessionState.path("requestId").asText()).isEqualTo("req-1");
-            String sessionId = sessionState.path("payload").path("sessionId").asText();
-            assertThat(sessionId).isNotBlank();
+            String victimSessionId = sessionState.path("payload").path("sessionId").asText();
+            assertThat(victimSessionId).isNotBlank();
             assertThat(sessionState.path("payload").path("balance").decimalValue())
                     .isEqualByComparingTo("1000.00");
 
-            // 3. Change bet to 10.00
+            // 4. Cross-session hijacking attempt from second WS client must be blocked (SESSION_MISMATCH)
+            attackerWs.sendMessage(new TextMessage("""
+                    {"type":"SESSION_INIT","requestId":"att-1","payload":{"playerName":"Attacker"}}
+                    """));
+            waitForType(attackerIncoming, "SESSION_STATE");
+
+            attackerWs.sendMessage(new TextMessage(
+                    "{\"type\":\"SPIN\",\"requestId\":\"att-hijack\",\"payload\":{\"sessionId\":\"" + victimSessionId + "\"}}"
+            ));
+            JsonNode mismatchErr = waitForType(attackerIncoming, "ERROR");
+            assertThat(mismatchErr.path("payload").path("code").asText()).isEqualTo("SESSION_MISMATCH");
+
+            // 5. Change bet to 10.00
             wsSession.sendMessage(new TextMessage("""
                     {"type":"SET_BET","requestId":"req-2","payload":{"betAmount":10.00}}
                     """));
@@ -64,7 +81,7 @@ class SlotWebSocketIntegrationTest {
             assertThat(betUpdated.path("payload").path("currentBet").decimalValue())
                     .isEqualByComparingTo("10.00");
 
-            // 4. Execute Spin
+            // 6. Execute Spin
             wsSession.sendMessage(new TextMessage("""
                     {"type":"SPIN","requestId":"req-3","payload":{}}
                     """));
@@ -73,7 +90,14 @@ class SlotWebSocketIntegrationTest {
             assertThat(spinResult.path("payload").path("grid")).hasSize(5);
             assertThat(spinResult.path("payload").path("session").path("totalSpins").asLong()).isEqualTo(1L);
 
-            // 5. Fetch Paytable
+            // 7. Immediate back-to-back spin triggers RATE_LIMITED guard
+            wsSession.sendMessage(new TextMessage("""
+                    {"type":"SPIN","requestId":"req-flood","payload":{}}
+                    """));
+            JsonNode rateErr = waitForType(incoming, "ERROR");
+            assertThat(rateErr.path("payload").path("code").asText()).isEqualTo("RATE_LIMITED");
+
+            // 8. Fetch Paytable
             wsSession.sendMessage(new TextMessage("""
                     {"type":"GET_PAYTABLE","requestId":"req-4","payload":{}}
                     """));
@@ -81,21 +105,27 @@ class SlotWebSocketIntegrationTest {
             assertThat(paytable.path("payload").path("symbols")).hasSize(10);
             assertThat(paytable.path("payload").path("paylines")).hasSize(20);
 
-            // 6. Deposit funds
+            // 9. Deposit funds + reject scientific-notation DoS payload
             wsSession.sendMessage(new TextMessage("""
                     {"type":"DEPOSIT","requestId":"req-5","payload":{"amount":500.00}}
                     """));
             JsonNode afterDeposit = waitForType(incoming, "SESSION_STATE");
             assertThat(afterDeposit.path("requestId").asText()).isEqualTo("req-5");
 
-            // 7. Invalid bet triggers clean ERROR envelope
+            wsSession.sendMessage(new TextMessage("""
+                    {"type":"DEPOSIT","requestId":"req-dos","payload":{"amount":"1e9999999"}}
+                    """));
+            JsonNode dosErr = waitForType(incoming, "ERROR");
+            assertThat(dosErr.path("payload").path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+
+            // 10. Invalid bet triggers clean ERROR envelope
             wsSession.sendMessage(new TextMessage("""
                     {"type":"SET_BET","requestId":"req-6","payload":{"betAmount":999.00}}
                     """));
             JsonNode errorMsg = waitForType(incoming, "ERROR");
             assertThat(errorMsg.path("payload").path("code").asText()).isEqualTo("INVALID_BET");
 
-            // 8. Heartbeat PING -> PONG
+            // 11. Heartbeat PING -> PONG
             wsSession.sendMessage(new TextMessage("""
                     {"type":"PING","requestId":"req-7","payload":{"clientTime":123456}}
                     """));
@@ -103,7 +133,17 @@ class SlotWebSocketIntegrationTest {
             assertThat(pong.path("payload").path("clientTime").asLong()).isEqualTo(123456L);
         } finally {
             wsSession.close();
+            attackerWs.close();
         }
+    }
+
+    private WebSocketSession connect(StandardWebSocketClient client, BlockingQueue<JsonNode> sink) throws Exception {
+        return client.execute(new TextWebSocketHandler() {
+            @Override
+            protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
+                sink.offer(objectMapper.readTree(message.getPayload()));
+            }
+        }, "ws://localhost:" + port + "/ws/slot").get(5, TimeUnit.SECONDS);
     }
 
     private JsonNode waitForType(BlockingQueue<JsonNode> queue, String expectedType) throws InterruptedException {

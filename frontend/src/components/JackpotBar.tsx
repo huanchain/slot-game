@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Flame, Sparkles } from 'lucide-react';
 import type { JackpotPool } from '../types/slot';
 
@@ -10,11 +10,13 @@ interface JackpotBarProps {
 
 function useSmoothNumber(target: number, durationMs = 450): number {
   const [display, setDisplay] = useState(target);
+  const displayRef = useRef(target);
 
   useEffect(() => {
-    const startVal = display;
+    const startVal = displayRef.current;
     const diff = target - startVal;
     if (Math.abs(diff) < 0.005) {
+      displayRef.current = target;
       setDisplay(target);
       return;
     }
@@ -25,7 +27,9 @@ function useSmoothNumber(target: number, durationMs = 450): number {
     const tick = (now: number) => {
       const progress = Math.min(1, (now - startTime) / durationMs);
       const eased = 1 - Math.pow(1 - progress, 3);
-      setDisplay(startVal + diff * eased);
+      const next = startVal + diff * eased;
+      displayRef.current = next;
+      setDisplay(next);
       if (progress < 1) {
         rafId = requestAnimationFrame(tick);
       }
@@ -33,8 +37,7 @@ function useSmoothNumber(target: number, durationMs = 450): number {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target]);
+  }, [target, durationMs]);
 
   return display;
 }

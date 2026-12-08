@@ -16,6 +16,7 @@ public record SpinCompletedEvent(
         Money totalWin,
         WinTier winTier,
         boolean freeSpinUsed,
+        boolean jackpotWon,
         Instant occurredAt
 ) implements DomainEvent {
 }

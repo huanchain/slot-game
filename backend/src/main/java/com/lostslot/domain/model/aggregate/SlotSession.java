@@ -8,13 +8,13 @@ import com.lostslot.domain.event.SessionCreatedEvent;
 import com.lostslot.domain.event.SpinCompletedEvent;
 import com.lostslot.domain.exception.InsufficientBalanceException;
 import com.lostslot.domain.exception.InvalidBetException;
+import com.lostslot.domain.exception.InvalidDepositException;
 import com.lostslot.domain.model.entity.SpinRecord;
 import com.lostslot.domain.model.valueobject.BetAmount;
 import com.lostslot.domain.model.valueobject.Money;
 import com.lostslot.domain.model.valueobject.PlayerId;
 import com.lostslot.domain.model.valueobject.SessionId;
 import com.lostslot.domain.model.valueobject.SpinOutcome;
-import com.lostslot.domain.service.SlotEngineService;
 
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -22,16 +22,45 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * Aggregate Root representing an active player's Lost Slot session.
- * Encapsulates balance, wager rules, free-spin bonus state, escalating multiplier,
- * spin history, and domain event emission.
+ * Fully decoupled from other aggregates (such as JackpotPool) and domain services:
+ * coordinates atomic spin execution via a pure SpinContext callback so state transitions,
+ * event extraction, and immutable snapshot creation occur under one consistent lock.
  */
 public class SlotSession {
 
     public static final int MAX_FREE_SPIN_MULTIPLIER = 5;
     private static final Money MAX_SINGLE_DEPOSIT = Money.of("10000.00");
+
+    public record SpinContext(BetAmount bet, boolean freeSpinUsed, int activeMultiplier) {}
+
+    public record Snapshot(
+            SessionId sessionId,
+            PlayerId playerId,
+            Money balance,
+            BetAmount currentBet,
+            int freeSpinsRemaining,
+            int freeSpinMultiplier,
+            long totalSpins,
+            Money totalWagered,
+            Money totalWon,
+            SpinOutcome lastOutcome,
+            List<SpinRecord> history
+    ) {}
+
+    public record SpinExecution(
+            SpinOutcome outcome,
+            Snapshot sessionSnapshot,
+            List<DomainEvent> domainEvents
+    ) {}
+
+    public record StateChange(
+            Snapshot sessionSnapshot,
+            List<DomainEvent> domainEvents
+    ) {}
 
     private final SessionId sessionId;
     private final PlayerId playerId;
@@ -80,61 +109,65 @@ public class SlotSession {
         return session;
     }
 
-    public synchronized void changeBet(BetAmount newBet) {
+    public synchronized Snapshot changeBet(BetAmount newBet) {
         Objects.requireNonNull(newBet, "New bet cannot be null");
         if (freeSpinsRemaining > 0) {
             throw new InvalidBetException("Cannot change bet amount while Free Spins are active");
         }
         this.currentBet = newBet;
+        return captureSnapshot();
     }
 
-    public synchronized void deposit(Money amount) {
+    public synchronized StateChange deposit(Money amount) {
         Objects.requireNonNull(amount, "Deposit amount cannot be null");
         if (!amount.isGreaterThanZero()) {
-            throw new InvalidBetException("Deposit amount must be positive");
+            throw new InvalidDepositException("Deposit amount must be positive");
         }
         if (amount.compareTo(MAX_SINGLE_DEPOSIT) > 0) {
-            throw new InvalidBetException("Single deposit cannot exceed " + MAX_SINGLE_DEPOSIT);
+            throw new InvalidDepositException("Single deposit cannot exceed " + MAX_SINGLE_DEPOSIT);
         }
         this.balance = this.balance.add(amount);
         recordEvent(new BalanceDepositedEvent(sessionId, amount, this.balance, Instant.now()));
+        return new StateChange(captureSnapshot(), pullDomainEventsInternal());
     }
 
-    public synchronized SpinOutcome playSpin(SlotEngineService engine, JackpotPool jackpotPool) {
-        Objects.requireNonNull(engine, "SlotEngineService cannot be null");
-        Objects.requireNonNull(jackpotPool, "JackpotPool cannot be null");
+    /**
+     * Atomically validates wager/free-spin invariants, delegates spin outcome generation,
+     * applies balance/bonus transitions only after outcome succeeds, and returns a consistent
+     * immutable snapshot together with the emitted domain events.
+     */
+    public synchronized SpinExecution playSpin(Function<SpinContext, SpinOutcome> spinRunner) {
+        Objects.requireNonNull(spinRunner, "Spin runner cannot be null");
 
         boolean usingFreeSpin = this.freeSpinsRemaining > 0;
         int spinMultiplier = usingFreeSpin ? this.freeSpinMultiplier : 1;
-        Money wagered;
+        Money requiredWager = usingFreeSpin ? Money.ZERO : this.currentBet.totalBet();
+
+        if (!usingFreeSpin && !this.balance.isGreaterThanOrEqual(requiredWager)) {
+            throw new InsufficientBalanceException(this.balance, requiredWager);
+        }
+
+        // Compute outcome BEFORE mutating aggregate state so failures never corrupt balance
+        SpinOutcome outcome = Objects.requireNonNull(
+                spinRunner.apply(new SpinContext(this.currentBet, usingFreeSpin, spinMultiplier)),
+                "SpinOutcome cannot be null"
+        );
+        Instant now = Instant.now();
 
         if (usingFreeSpin) {
             this.freeSpinsRemaining--;
-            wagered = Money.ZERO;
         } else {
-            Money required = currentBet.totalBet();
-            if (!balance.isGreaterThanOrEqual(required)) {
-                throw new InsufficientBalanceException(balance, required);
-            }
-            this.balance = this.balance.subtract(required);
-            this.totalWagered = this.totalWagered.add(required);
-            jackpotPool.contributeFromWager(required);
-            wagered = required;
+            this.balance = this.balance.subtract(requiredWager);
+            this.totalWagered = this.totalWagered.add(requiredWager);
         }
-
-        SpinOutcome outcome = engine.spin(currentBet, usingFreeSpin, spinMultiplier, jackpotPool);
-        Instant now = Instant.now();
 
         if (outcome.isWin()) {
             this.balance = this.balance.add(outcome.totalWin());
             this.totalWon = this.totalWon.add(outcome.totalWin());
         }
 
-        // Update Free Spins & escalating multiplier rules
-        if (usingFreeSpin) {
-            if (outcome.isWin() && this.freeSpinMultiplier < MAX_FREE_SPIN_MULTIPLIER) {
-                this.freeSpinMultiplier++;
-            }
+        if (usingFreeSpin && outcome.isWin() && this.freeSpinMultiplier < MAX_FREE_SPIN_MULTIPLIER) {
+            this.freeSpinMultiplier++;
         }
 
         if (outcome.awardedFreeSpins() > 0) {
@@ -158,7 +191,8 @@ public class SlotSession {
             this.freeSpinMultiplier = 1;
         }
 
-        if (outcome.jackpotAward() != null) {
+        boolean jackpotWon = outcome.jackpotAward() != null;
+        if (jackpotWon) {
             recordEvent(new JackpotWonEvent(
                     sessionId,
                     playerId,
@@ -171,7 +205,7 @@ public class SlotSession {
         this.totalSpins++;
         this.lastOutcome = outcome;
 
-        SpinRecord record = SpinRecord.fromOutcome(outcome, wagered, this.balance, now);
+        SpinRecord record = SpinRecord.fromOutcome(outcome, requiredWager, this.balance, now);
         if (history.size() >= maxHistorySize) {
             history.removeLast();
         }
@@ -181,17 +215,42 @@ public class SlotSession {
                 sessionId,
                 playerId,
                 outcome.spinId(),
-                wagered,
+                requiredWager,
                 outcome.totalWin(),
                 outcome.winTier(),
                 usingFreeSpin,
+                jackpotWon,
                 now
         ));
 
-        return outcome;
+        return new SpinExecution(outcome, captureSnapshot(), pullDomainEventsInternal());
+    }
+
+    public synchronized Snapshot snapshot() {
+        return captureSnapshot();
     }
 
     public synchronized List<DomainEvent> pullDomainEvents() {
+        return pullDomainEventsInternal();
+    }
+
+    private Snapshot captureSnapshot() {
+        return new Snapshot(
+                sessionId,
+                playerId,
+                balance,
+                currentBet,
+                freeSpinsRemaining,
+                freeSpinMultiplier,
+                totalSpins,
+                totalWagered,
+                totalWon,
+                lastOutcome,
+                List.copyOf(history)
+        );
+    }
+
+    private List<DomainEvent> pullDomainEventsInternal() {
         List<DomainEvent> events = List.copyOf(pendingEvents);
         pendingEvents.clear();
         return events;

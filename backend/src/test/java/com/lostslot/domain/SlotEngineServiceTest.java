@@ -141,4 +141,40 @@ class SlotEngineServiceTest {
         assertThat(outcome.jackpotAward()).isNotNull();
         assertThat(outcome.winTier()).isEqualTo(WinTier.EPIC_WIN);
     }
+
+    @Test
+    void monteCarloSimulationProducesHealthyHitRateAndFreeSpinTriggers() {
+        java.util.Random rng = new java.util.Random(20261208L);
+        SlotEngineService simEngine = new SlotEngineService(ReelStripConfig.defaultStrips(), new RandomSource() {
+            @Override
+            public int nextInt(int bound) {
+                return rng.nextInt(bound);
+            }
+
+            @Override
+            public double nextDouble() {
+                return rng.nextDouble();
+            }
+        });
+
+        JackpotPool pool = new JackpotPool();
+        BetAmount bet = BetAmount.of(5.00);
+        int spins = 5_000;
+        int winningSpins = 0;
+        int freeSpinTriggers = 0;
+
+        for (int i = 0; i < spins; i++) {
+            SpinOutcome outcome = simEngine.spin(bet, false, 1, pool);
+            if (outcome.isWin()) {
+                winningSpins++;
+            }
+            if (outcome.awardedFreeSpins() > 0) {
+                freeSpinTriggers++;
+            }
+        }
+
+        double hitRate = (double) winningSpins / spins;
+        assertThat(hitRate).isBetween(0.10, 0.70);
+        assertThat(freeSpinTriggers).isGreaterThan(10);
+    }
 }

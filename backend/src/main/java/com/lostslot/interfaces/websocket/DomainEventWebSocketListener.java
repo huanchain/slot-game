@@ -10,7 +10,6 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Map;
 
 /**
  * Translates DDD Domain Events into real-time WebSocket broadcasts for all connected players.
@@ -34,7 +33,8 @@ public class DomainEventWebSocketListener {
         JackpotPoolView jackpots = applicationService.getJackpots();
         broadcaster.broadcast(WsEnvelope.broadcast(WsMessageType.JACKPOT_UPDATE, jackpots));
 
-        if (isNotableWin(event.winTier())) {
+        // Avoid emitting a second BIG_WIN_BROADCAST when JackpotWonEvent already announced the jackpot
+        if (!event.jackpotWon() && isNotableWin(event.winTier())) {
             broadcaster.broadcast(WsEnvelope.broadcast(
                     WsMessageType.BIG_WIN_BROADCAST,
                     new BigWinTickerDto(

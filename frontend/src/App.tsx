@@ -19,6 +19,8 @@ export const App: React.FC = () => {
   const freeSpinMultiplier = game.session?.freeSpinMultiplier ?? 1;
   const freeSpinsMode = freeSpinsRemaining > 0;
 
+  const { celebration, isSpinning, canSpin, spin, quickStop, dismissCelebration } = game;
+
   // Spacebar shortcut for Spin / Quick Stop
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -29,18 +31,18 @@ export const App: React.FC = () => {
         return;
       }
       e.preventDefault();
-      if (game.celebration) {
-        game.dismissCelebration();
-      } else if (game.isSpinning) {
-        game.quickStop();
-      } else if (game.canSpin) {
-        game.spin();
+      if (celebration) {
+        dismissCelebration();
+      } else if (isSpinning) {
+        quickStop();
+      } else if (canSpin) {
+        spin();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [game, paytableOpen, historyOpen]);
+  }, [celebration, isSpinning, canSpin, spin, quickStop, dismissCelebration, paytableOpen, historyOpen]);
 
   return (
     <div className={`lost-slot-app ${freeSpinsMode ? 'free-spins-mode' : ''}`}>

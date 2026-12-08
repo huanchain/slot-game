@@ -47,6 +47,9 @@ public class SlotEngineService {
         }
 
         GridMatrix grid = new GridMatrix(columns);
+        if (!freeSpinUsed) {
+            jackpotPool.contributeFromWager(bet.totalBet());
+        }
         return evaluateGrid(SpinId.generate(), grid, stops, bet, freeSpinUsed, activeMultiplier, jackpotPool);
     }
 

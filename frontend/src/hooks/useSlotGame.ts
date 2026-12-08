@@ -24,6 +24,41 @@ const DEFAULT_JACKPOTS: JackpotPool = {
   grand: 10000,
 };
 
+function safeReadSessionId(): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(SESSION_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSaveSessionId(sessionId: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SESSION_STORAGE_KEY, sessionId);
+    }
+  } catch {
+    // Ignore storage failures in restricted private browsing / embedded webviews
+  }
+}
+
+/**
+ * Computes remaining scheduled auto-spins after starting autoplay.
+ * When a spin starts immediately, it counts as the first spin so choosing N executes exactly N spins.
+ */
+export function computeInitialAutoSpinsRemaining(requestedCount: number, launchedImmediately: boolean): number | null {
+  if (requestedCount === -1) {
+    return -1;
+  }
+  if (requestedCount <= 0) {
+    return null;
+  }
+  if (!launchedImmediately) {
+    return requestedCount;
+  }
+  return requestedCount > 1 ? requestedCount - 1 : null;
+}
+
 /**
  * Computes which reels should ignite with Scatter Anticipation glow before stopping:
  * if 2 or more Scatters have already landed on earlier reels, remaining reels get anticipation.
@@ -73,6 +108,7 @@ export function useSlotGame() {
 
   const clientRef = useRef<SlotWebSocketClient | null>(null);
   const timersRef = useRef<number[]>([]);
+  const errorTimerRef = useRef<number | null>(null);
   const pendingResultRef = useRef<SpinResult | null>(null);
   const turboRef = useRef(turbo);
   const sessionRef = useRef(session);
@@ -87,59 +123,81 @@ export function useSlotGame() {
     timersRef.current = [];
   }, []);
 
+  const resetStalledSpinState = useCallback(() => {
+    clearChoreographyTimers();
+    pendingResultRef.current = null;
+    isSpinningRef.current = false;
+    setIsSpinning(false);
+    setReelSpinning([false, false, false, false, false]);
+    setAnticipationReels([false, false, false, false, false]);
+    setReelJustStopped([false, false, false, false, false]);
+  }, [clearChoreographyTimers]);
+
   const pushError = useCallback((msg: string) => {
+    if (errorTimerRef.current !== null) {
+      window.clearTimeout(errorTimerRef.current);
+    }
     setErrorMessage(msg);
-    window.setTimeout(() => {
-      setErrorMessage((cur) => (cur === msg ? null : cur));
+    errorTimerRef.current = window.setTimeout(() => {
+      setErrorMessage(null);
+      errorTimerRef.current = null;
     }, 4000);
   }, []);
 
-  const finalizeSpinPresentation = useCallback((result: SpinResult) => {
-    clearChoreographyTimers();
-    pendingResultRef.current = null;
+  const dismissCelebration = useCallback(() => {
+    setCelebration(null);
+  }, []);
 
-    setGrid(result.grid);
-    setReelSpinning([false, false, false, false, false]);
-    setAnticipationReels([false, false, false, false, false]);
-    setIsSpinning(false);
+  const finalizeSpinPresentation = useCallback(
+    (result: SpinResult) => {
+      clearChoreographyTimers();
+      pendingResultRef.current = null;
+      isSpinningRef.current = false;
 
-    setSession(result.session);
-    setJackpots(result.session.jackpots);
-    setDisplayedBalance(result.session.balance);
-    setDisplayedWin(result.totalWin);
-    setLastSpinResult(result);
-    setShowWins(result.totalWin > 0 || Boolean(result.scatterWin));
-    setActiveLineIndex(null);
+      setGrid(result.grid);
+      setReelSpinning([false, false, false, false, false]);
+      setAnticipationReels([false, false, false, false, false]);
+      setIsSpinning(false);
 
-    if (result.jackpotAward) {
-      soundEngine.playWin('EPIC_WIN');
-      setCelebration({
-        kind: 'JACKPOT',
-        jackpot: result.jackpotAward,
-        amount: result.totalWin,
-      });
-    } else if (result.scatterWin && result.scatterWin.awardedFreeSpins > 0) {
-      soundEngine.playFreeSpins();
-      setCelebration({
-        kind: 'FREE_SPINS',
-        awardedFreeSpins: result.scatterWin.awardedFreeSpins,
-        amount: result.totalWin,
-      });
-    } else if (
-      result.winTier === 'BIG_WIN' ||
-      result.winTier === 'MEGA_WIN' ||
-      result.winTier === 'EPIC_WIN'
-    ) {
-      soundEngine.playWin(result.winTier);
-      setCelebration({
-        kind: 'WIN_TIER',
-        tier: result.winTier,
-        amount: result.totalWin,
-      });
-    } else if (result.totalWin > 0) {
-      soundEngine.playWin('WIN');
-    }
-  }, [clearChoreographyTimers]);
+      setSession(result.session);
+      setJackpots(result.session.jackpots);
+      setDisplayedBalance(result.session.balance);
+      setDisplayedWin(result.totalWin);
+      setLastSpinResult(result);
+      setShowWins(result.totalWin > 0 || Boolean(result.scatterWin));
+      setActiveLineIndex(null);
+
+      if (result.jackpotAward) {
+        soundEngine.playWin('EPIC_WIN');
+        setCelebration({
+          kind: 'JACKPOT',
+          jackpot: result.jackpotAward,
+          amount: result.totalWin,
+        });
+      } else if (result.scatterWin && result.scatterWin.awardedFreeSpins > 0) {
+        soundEngine.playFreeSpins();
+        setCelebration({
+          kind: 'FREE_SPINS',
+          awardedFreeSpins: result.scatterWin.awardedFreeSpins,
+          amount: result.totalWin,
+        });
+      } else if (
+        result.winTier === 'BIG_WIN' ||
+        result.winTier === 'MEGA_WIN' ||
+        result.winTier === 'EPIC_WIN'
+      ) {
+        soundEngine.playWin(result.winTier);
+        setCelebration({
+          kind: 'WIN_TIER',
+          tier: result.winTier,
+          amount: result.totalWin,
+        });
+      } else if (result.totalWin > 0) {
+        soundEngine.playWin('WIN');
+      }
+    },
+    [clearChoreographyTimers]
+  );
 
   const choreographSpinLanding = useCallback(
     (result: SpinResult) => {
@@ -200,9 +258,18 @@ export function useSlotGame() {
       onStatusChange: (status) => {
         setConnectionStatus(status);
         if (status === 'connected') {
-          const savedSessionId = localStorage.getItem(SESSION_STORAGE_KEY);
+          const savedSessionId = safeReadSessionId();
           client.send('SESSION_INIT', savedSessionId ? { sessionId: savedSessionId } : {});
           client.send('GET_PAYTABLE', {});
+        } else if (status === 'reconnecting' || status === 'disconnected') {
+          // Recover cleanly if connection drops mid-spin before SPIN_RESULT arrives
+          if (isSpinningRef.current && !pendingResultRef.current) {
+            resetStalledSpinState();
+            setAutoSpinsLeft(null);
+            if (sessionRef.current) {
+              setDisplayedBalance(sessionRef.current.balance);
+            }
+          }
         }
       },
       onLatency: (ms) => setLatencyMs(ms),
@@ -210,7 +277,7 @@ export function useSlotGame() {
         switch (envelope.type) {
           case 'SESSION_STATE': {
             const state = envelope.payload as SessionState;
-            localStorage.setItem(SESSION_STORAGE_KEY, state.sessionId);
+            safeSaveSessionId(state.sessionId);
             setSession(state);
             setJackpots(state.jackpots);
             if (!isSpinningRef.current) {
@@ -238,11 +305,7 @@ export function useSlotGame() {
           }
           case 'ERROR': {
             const err = envelope.payload as WsErrorPayload;
-            clearChoreographyTimers();
-            pendingResultRef.current = null;
-            setIsSpinning(false);
-            setReelSpinning([false, false, false, false, false]);
-            setAnticipationReels([false, false, false, false, false]);
+            resetStalledSpinState();
             setAutoSpinsLeft(null);
             if (sessionRef.current) {
               setDisplayedBalance(sessionRef.current.balance);
@@ -261,9 +324,12 @@ export function useSlotGame() {
 
     return () => {
       clearChoreographyTimers();
+      if (errorTimerRef.current !== null) {
+        window.clearTimeout(errorTimerRef.current);
+      }
       client.disconnect();
     };
-  }, [choreographSpinLanding, clearChoreographyTimers, pushError]);
+  }, [choreographSpinLanding, clearChoreographyTimers, pushError, resetStalledSpinState]);
 
   // Cycle individual winning paylines smoothly after spin finishes
   useEffect(() => {
@@ -281,18 +347,23 @@ export function useSlotGame() {
     return () => window.clearInterval(interval);
   }, [showWins, lastSpinResult]);
 
-  const spin = useCallback(() => {
+  const spin = useCallback((): boolean => {
     const curSession = sessionRef.current;
     const client = clientRef.current;
     if (!curSession || !client || connectionStatus !== 'connected' || isSpinningRef.current) {
-      return;
+      return false;
     }
 
     const usingFreeSpin = curSession.freeSpinsRemaining > 0;
     if (!usingFreeSpin && curSession.balance < curSession.currentBet) {
       setAutoSpinsLeft(null);
       pushError('Insufficient balance — click +$1,000 to replenish demo credits!');
-      return;
+      return false;
+    }
+
+    const reqId = client.send('SPIN', { sessionId: curSession.sessionId });
+    if (!reqId) {
+      return false;
     }
 
     soundEngine.playSpinStart();
@@ -300,6 +371,7 @@ export function useSlotGame() {
     setShowWins(false);
     setActiveLineIndex(null);
     setDisplayedWin(0);
+    isSpinningRef.current = true;
     setIsSpinning(true);
     setReelSpinning([true, true, true, true, true]);
     setReelJustStopped([false, false, false, false, false]);
@@ -309,8 +381,7 @@ export function useSlotGame() {
     if (!usingFreeSpin) {
       setDisplayedBalance(Math.max(0, curSession.balance - curSession.currentBet));
     }
-
-    client.send('SPIN', { sessionId: curSession.sessionId });
+    return true;
   }, [connectionStatus, pushError]);
 
   const quickStop = useCallback(() => {
@@ -320,18 +391,15 @@ export function useSlotGame() {
     }
   }, [finalizeSpinPresentation]);
 
-  const changeBet = useCallback(
-    (betAmount: number) => {
-      const curSession = sessionRef.current;
-      const client = clientRef.current;
-      if (!curSession || !client || isSpinningRef.current || curSession.freeSpinsRemaining > 0) {
-        return;
-      }
-      soundEngine.playClick();
-      client.send('SET_BET', { sessionId: curSession.sessionId, betAmount });
-    },
-    []
-  );
+  const changeBet = useCallback((betAmount: number) => {
+    const curSession = sessionRef.current;
+    const client = clientRef.current;
+    if (!curSession || !client || isSpinningRef.current || curSession.freeSpinsRemaining > 0) {
+      return;
+    }
+    soundEngine.playClick();
+    client.send('SET_BET', { sessionId: curSession.sessionId, betAmount });
+  }, []);
 
   const deposit = useCallback((amount = 1000) => {
     const curSession = sessionRef.current;
@@ -357,9 +425,13 @@ export function useSlotGame() {
   const startAutoSpin = useCallback(
     (count: number) => {
       soundEngine.playClick();
-      setAutoSpinsLeft(count);
       if (!isSpinningRef.current) {
-        spin();
+        const started = spin();
+        if (started) {
+          setAutoSpinsLeft(computeInitialAutoSpinsRemaining(count, true));
+        }
+      } else {
+        setAutoSpinsLeft(computeInitialAutoSpinsRemaining(count, false));
       }
     },
     [spin]
@@ -382,12 +454,16 @@ export function useSlotGame() {
 
     const delay = turbo ? 450 : lastSpinResult && lastSpinResult.totalWin > 0 ? 1550 : 750;
     const timer = window.setTimeout(() => {
+      const started = spin();
+      if (!started) {
+        setAutoSpinsLeft(null);
+        return;
+      }
       if (autoSpinsLeft === 1) {
         setAutoSpinsLeft(null);
       } else if (autoSpinsLeft > 1) {
         setAutoSpinsLeft((n) => (n !== null && n > 1 ? n - 1 : null));
       }
-      spin();
     }, delay);
 
     return () => window.clearTimeout(timer);
@@ -430,6 +506,6 @@ export function useSlotGame() {
     startAutoSpin,
     stopAutoSpin,
     reconnect,
-    dismissCelebration: () => setCelebration(null),
+    dismissCelebration,
   };
 }

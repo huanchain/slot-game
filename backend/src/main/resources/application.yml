@@ -10,11 +10,14 @@ spring:
 
 lostslot:
   websocket:
-    allowed-origins: "*"
+    allowed-origins: ${ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
+    min-spin-interval-ms: 80
   game:
     initial-balance: 1000.00
     default-bet: 5.00
     max-history-size: 30
+    max-sessions: 10000
+    session-ttl-minutes: 120
 
 logging:
   level:

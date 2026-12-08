@@ -27,6 +27,8 @@ interface CoinParticle {
 
 export const CelebrationOverlay: React.FC<CelebrationOverlayProps> = ({ celebration, onDismiss }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
   const [counter, setCounter] = useState(0);
 
   useEffect(() => {
@@ -43,7 +45,7 @@ export const CelebrationOverlay: React.FC<CelebrationOverlayProps> = ({ celebrat
     };
     rafCounter = requestAnimationFrame(tickCounter);
 
-    const dismissTimer = window.setTimeout(onDismiss, 4200);
+    const dismissTimer = window.setTimeout(() => onDismissRef.current(), 4200);
 
     // Canvas particle fountain
     const canvas = canvasRef.current;
@@ -99,7 +101,7 @@ export const CelebrationOverlay: React.FC<CelebrationOverlayProps> = ({ celebrat
       cancelAnimationFrame(rafCanvas);
       window.clearTimeout(dismissTimer);
     };
-  }, [celebration, onDismiss]);
+  }, [celebration]);
 
   if (!celebration) return null;
 

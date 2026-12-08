@@ -15,7 +15,6 @@ import com.lostslot.domain.model.valueobject.BetAmount;
 import com.lostslot.domain.model.valueobject.Money;
 import com.lostslot.domain.model.valueobject.PlayerId;
 import com.lostslot.domain.model.valueobject.SessionId;
-import com.lostslot.domain.model.valueobject.SpinOutcome;
 import com.lostslot.domain.port.DomainEventPublisher;
 import com.lostslot.domain.port.JackpotPoolRepository;
 import com.lostslot.domain.port.SlotSessionRepository;
@@ -83,28 +82,30 @@ public class SlotGameApplicationService {
         SlotSession session = loadSessionOrThrow(command.sessionId());
         JackpotPool jackpotPool = jackpotPoolRepository.load();
 
-        SpinOutcome outcome = session.playSpin(slotEngineService, jackpotPool);
+        SlotSession.SpinExecution execution = session.playSpin(ctx ->
+                slotEngineService.spin(ctx.bet(), ctx.freeSpinUsed(), ctx.activeMultiplier(), jackpotPool)
+        );
 
         sessionRepository.save(session);
         jackpotPoolRepository.save(jackpotPool);
-        eventPublisher.publishAll(session.pullDomainEvents());
+        eventPublisher.publishAll(execution.domainEvents());
 
-        return SpinResultView.from(outcome, session, jackpotPool);
+        return SpinResultView.from(execution.outcome(), execution.sessionSnapshot(), jackpotPool);
     }
 
     public SessionStateView updateBet(UpdateBetCommand command) {
         SlotSession session = loadSessionOrThrow(command.sessionId());
-        session.changeBet(BetAmount.of(command.betAmount()));
+        SlotSession.Snapshot snapshot = session.changeBet(BetAmount.of(command.betAmount()));
         sessionRepository.save(session);
-        return SessionStateView.from(session, jackpotPoolRepository.load());
+        return SessionStateView.from(snapshot, jackpotPoolRepository.load());
     }
 
     public SessionStateView depositFunds(DepositFundsCommand command) {
         SlotSession session = loadSessionOrThrow(command.sessionId());
-        session.deposit(Money.of(command.amount()));
+        SlotSession.StateChange change = session.deposit(Money.of(command.amount()));
         sessionRepository.save(session);
-        eventPublisher.publishAll(session.pullDomainEvents());
-        return SessionStateView.from(session, jackpotPoolRepository.load());
+        eventPublisher.publishAll(change.domainEvents());
+        return SessionStateView.from(change.sessionSnapshot(), jackpotPoolRepository.load());
     }
 
     public SessionStateView getSessionState(String sessionId) {

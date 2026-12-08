@@ -13,6 +13,7 @@ import com.lostslot.application.service.SlotGameApplicationService;
 import com.lostslot.domain.exception.DomainException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -23,35 +24,41 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Primary inbound WebSocket adapter routing client commands to the DDD Application Service.
+ * Enforces strict per-connection session binding, safe numeric parsing, and spin rate limiting.
  */
 @Component
 public class SlotWebSocketHandler extends TextWebSocketHandler {
 
     private static final Logger log = LoggerFactory.getLogger(SlotWebSocketHandler.class);
+    private static final Pattern SAFE_DECIMAL_PATTERN = Pattern.compile("^-?\\d{1,10}(\\.\\d{1,4})?$");
 
     private final ObjectMapper objectMapper;
     private final SlotGameApplicationService gameService;
     private final WebSocketBroadcaster broadcaster;
+    private final long minSpinIntervalMs;
     private final Map<String, String> wsToGameSession = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastSpinTimestampMs = new ConcurrentHashMap<>();
 
     public SlotWebSocketHandler(
             ObjectMapper objectMapper,
             SlotGameApplicationService gameService,
-            WebSocketBroadcaster broadcaster
+            WebSocketBroadcaster broadcaster,
+            @Value("${lostslot.websocket.min-spin-interval-ms:80}") long minSpinIntervalMs
     ) {
         this.objectMapper = objectMapper;
         this.gameService = gameService;
         this.broadcaster = broadcaster;
+        this.minSpinIntervalMs = Math.max(0L, minSpinIntervalMs);
     }
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
         broadcaster.register(session);
         log.info("WebSocket connected: {} (active={})", session.getId(), broadcaster.connectedCount());
-        // Push latest progressive jackpots immediately upon connect
         broadcaster.sendTo(session.getId(),
                 WsEnvelope.broadcast(WsMessageType.JACKPOT_UPDATE, gameService.getJackpots()));
     }
@@ -90,6 +97,10 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
                 default -> sendError(wsId, requestId, "UNSUPPORTED_ACTION",
                         "Client cannot send message type: " + type);
             }
+        } catch (SessionMismatchException ex) {
+            sendError(wsId, requestId, "SESSION_MISMATCH", ex.getMessage());
+        } catch (RateLimitExceededException ex) {
+            sendError(wsId, requestId, "RATE_LIMITED", ex.getMessage());
         } catch (DomainException ex) {
             sendError(wsId, requestId, ex.getErrorCode(), ex.getMessage());
         } catch (IllegalArgumentException ex) {
@@ -104,6 +115,7 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         broadcaster.unregister(session.getId());
         wsToGameSession.remove(session.getId());
+        lastSpinTimestampMs.remove(session.getId());
         log.info("WebSocket closed: {} status={} (active={})",
                 session.getId(), status, broadcaster.connectedCount());
     }
@@ -123,20 +135,21 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
     }
 
     private void handleSpin(String wsId, String requestId, JsonNode payload) {
-        String gameSessionId = resolveGameSessionId(wsId, payload);
+        String gameSessionId = resolveBoundSessionId(wsId, payload);
+        enforceSpinRateLimit(wsId);
         SpinResultView result = gameService.executeSpin(new ExecuteSpinCommand(gameSessionId));
         broadcaster.sendTo(wsId, WsEnvelope.of(WsMessageType.SPIN_RESULT, requestId, result));
     }
 
     private void handleSetBet(String wsId, String requestId, JsonNode payload) {
-        String gameSessionId = resolveGameSessionId(wsId, payload);
+        String gameSessionId = resolveBoundSessionId(wsId, payload);
         BigDecimal betAmount = decimalOrThrow(payload, "betAmount");
         SessionStateView state = gameService.updateBet(new UpdateBetCommand(gameSessionId, betAmount));
         broadcaster.sendTo(wsId, WsEnvelope.of(WsMessageType.SESSION_STATE, requestId, state));
     }
 
     private void handleDeposit(String wsId, String requestId, JsonNode payload) {
-        String gameSessionId = resolveGameSessionId(wsId, payload);
+        String gameSessionId = resolveBoundSessionId(wsId, payload);
         BigDecimal amount = decimalOrThrow(payload, "amount");
         SessionStateView state = gameService.depositFunds(new DepositFundsCommand(gameSessionId, amount));
         broadcaster.sendTo(wsId, WsEnvelope.of(WsMessageType.SESSION_STATE, requestId, state));
@@ -148,7 +161,7 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
     }
 
     private void handleGetState(String wsId, String requestId, JsonNode payload) {
-        String gameSessionId = resolveGameSessionId(wsId, payload);
+        String gameSessionId = resolveBoundSessionId(wsId, payload);
         SessionStateView state = gameService.getSessionState(gameSessionId);
         broadcaster.sendTo(wsId, WsEnvelope.of(WsMessageType.SESSION_STATE, requestId, state));
     }
@@ -162,13 +175,32 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
         ));
     }
 
-    private String resolveGameSessionId(String wsId, JsonNode payload) {
-        String fromPayload = textOrNull(payload, "sessionId");
-        if (fromPayload != null) {
-            wsToGameSession.put(wsId, fromPayload);
-            return fromPayload;
+    /**
+     * Prevents cross-session hijacking by enforcing that gameplay messages strictly act on the
+     * session bound to this WebSocket connection during SESSION_INIT.
+     */
+    private String resolveBoundSessionId(String wsId, JsonNode payload) {
+        String boundSessionId = wsToGameSession.get(wsId);
+        if (boundSessionId == null) {
+            throw new IllegalArgumentException("Session not initialized on this WebSocket connection; send SESSION_INIT first");
         }
-        return wsToGameSession.get(wsId);
+        String requestedSessionId = textOrNull(payload, "sessionId");
+        if (requestedSessionId != null && !boundSessionId.equals(requestedSessionId)) {
+            throw new SessionMismatchException("Payload sessionId does not match the session bound to this connection");
+        }
+        return boundSessionId;
+    }
+
+    private void enforceSpinRateLimit(String wsId) {
+        if (minSpinIntervalMs <= 0L) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Long previous = lastSpinTimestampMs.get(wsId);
+        if (previous != null && (now - previous) < minSpinIntervalMs) {
+            throw new RateLimitExceededException("Spin requests are too frequent; please wait a moment");
+        }
+        lastSpinTimestampMs.put(wsId, now);
     }
 
     private String textOrNull(JsonNode node, String field) {
@@ -176,7 +208,7 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
             return null;
         }
         String value = node.get(field).asText();
-        return value.isBlank() ? null : value;
+        return value.isBlank() ? null : value.trim();
     }
 
     private BigDecimal decimalOrThrow(JsonNode node, String field) {
@@ -184,10 +216,11 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
             throw new IllegalArgumentException("Missing required numeric field: " + field);
         }
         JsonNode val = node.get(field);
-        if (val.isNumber()) {
-            return val.decimalValue();
+        String raw = val.isNumber() ? val.decimalValue().toPlainString() : val.asText().trim();
+        if (!SAFE_DECIMAL_PATTERN.matcher(raw).matches()) {
+            throw new IllegalArgumentException("Invalid numeric format for field '" + field + "': " + raw);
         }
-        return new BigDecimal(val.asText());
+        return new BigDecimal(raw);
     }
 
     private void sendError(String wsId, String requestId, String code, String message) {
@@ -198,6 +231,17 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
         ));
     }
 
-    public record WsErrorDto(String code, String message) {
+    public record WsErrorDto(String code, String message) {}
+
+    private static final class SessionMismatchException extends RuntimeException {
+        private SessionMismatchException(String message) {
+            super(message);
+        }
+    }
+
+    private static final class RateLimitExceededException extends RuntimeException {
+        private RateLimitExceededException(String message) {
+            super(message);
+        }
     }
 }

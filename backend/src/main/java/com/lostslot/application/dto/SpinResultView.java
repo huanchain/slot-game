@@ -84,7 +84,7 @@ public record SpinResultView(
         }
     }
 
-    public static SpinResultView from(SpinOutcome outcome, SlotSession session, JackpotPool jackpotPool) {
+    public static SpinResultView from(SpinOutcome outcome, SlotSession.Snapshot snapshot, JackpotPool jackpotPool) {
         return new SpinResultView(
                 outcome.spinId().value(),
                 SessionStateView.toGridCodes(outcome.grid()),
@@ -100,7 +100,7 @@ public record SpinResultView(
                 outcome.totalWin().amount(),
                 outcome.winTier().name(),
                 outcome.scatterCount(),
-                SessionStateView.from(session, jackpotPool)
+                SessionStateView.from(snapshot, jackpotPool)
         );
     }
 }
