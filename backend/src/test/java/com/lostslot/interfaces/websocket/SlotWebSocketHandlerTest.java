@@ -3,9 +3,11 @@ package com.lostslot.interfaces.websocket;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.lostslot.application.dto.JackpotPoolView;
+import com.lostslot.application.dto.RtpSpecView;
 import com.lostslot.application.dto.SessionStateView;
 import com.lostslot.application.service.SlotGameApplicationService;
 import com.lostslot.domain.exception.InvalidDepositException;
+import com.lostslot.domain.service.ReelStripConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -102,6 +104,19 @@ class SlotWebSocketHandlerTest {
         verify(broadcaster, org.mockito.Mockito.times(2)).sendTo(eq("ws-test-1"), captor.capture());
         assertThat(captor.getAllValues().get(1).type()).isEqualTo(WsMessageType.SESSION_STATE);
         assertThat(captor.getAllValues().get(1).requestId()).isEqualTo("2");
+    }
+
+    @Test
+    void handlesGetRtpOverWebSocket() throws Exception {
+        when(gameService.getRtpSpec()).thenReturn(RtpSpecView.fromConfig(ReelStripConfig.defaultStrips()));
+
+        handler.handleTextMessage(wsSession, new TextMessage("{\"type\":\"GET_RTP\",\"requestId\":\"rtp-1\",\"payload\":{}}"));
+
+        WsEnvelope<?> env = captureSentEnvelope();
+        assertThat(env.type()).isEqualTo(WsMessageType.RTP_SPEC);
+        assertThat(env.requestId()).isEqualTo("rtp-1");
+        RtpSpecView spec = (RtpSpecView) env.payload();
+        assertThat(spec.certifiedTotalRtpPercent()).isEqualTo(97.19);
     }
 
     private WsEnvelope<?> captureSentEnvelope() {

@@ -7,6 +7,7 @@ public enum WsMessageType {
     SET_BET,
     DEPOSIT,
     GET_PAYTABLE,
+    GET_RTP,
     GET_STATE,
     PING,
 
@@ -14,6 +15,7 @@ public enum WsMessageType {
     SESSION_STATE,
     SPIN_RESULT,
     PAYTABLE,
+    RTP_SPEC,
     JACKPOT_UPDATE,
     BIG_WIN_BROADCAST,
     PONG,

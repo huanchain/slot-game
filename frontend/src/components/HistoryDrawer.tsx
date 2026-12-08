@@ -22,6 +22,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   if (!open) return null;
 
   const net = totalWon - totalWagered;
+  const sessionRtp = totalWagered > 0 ? (totalWon / totalWagered) * 100 : null;
 
   return (
     <div className="drawer-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label="Spin History">
@@ -41,9 +42,9 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
             <strong>{totalSpins}</strong>
           </div>
           <div className="drawer-stat">
-            <span>Session Net</span>
-            <strong style={{ color: net >= 0 ? '#34d399' : '#f87171' }}>
-              {net >= 0 ? '+' : '-'}${Math.abs(net).toFixed(2)}
+            <span>Session RTP</span>
+            <strong style={{ color: sessionRtp !== null && sessionRtp >= 100 ? '#34d399' : 'var(--gold-bright)' }}>
+              {sessionRtp !== null ? `${sessionRtp.toFixed(1)}%` : '—'}
             </strong>
           </div>
           <div className="drawer-stat">
@@ -51,8 +52,10 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
             <strong>${totalWagered.toFixed(2)}</strong>
           </div>
           <div className="drawer-stat">
-            <span>Total Won</span>
-            <strong style={{ color: 'var(--gold-bright)' }}>${totalWon.toFixed(2)}</strong>
+            <span>Session Net</span>
+            <strong style={{ color: net >= 0 ? '#34d399' : '#f87171' }}>
+              {net >= 0 ? '+' : '-'}${Math.abs(net).toFixed(2)}
+            </strong>
           </div>
         </div>
 

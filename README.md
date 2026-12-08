@@ -101,6 +101,7 @@ All frames share a typed JSON envelope:
 | `SET_BET` | `{ sessionId?, betAmount }` | `SESSION_STATE` |
 | `DEPOSIT` | `{ sessionId?, amount }` | `SESSION_STATE` |
 | `GET_PAYTABLE` | `{}` | `PAYTABLE` |
+| `GET_RTP` | `{}` | `RTP_SPEC` |
 | `GET_STATE` | `{ sessionId? }` | `SESSION_STATE` |
 | `PING` | `{ clientTime }` | `PONG` |
 
@@ -117,7 +118,15 @@ All frames share a typed JSON envelope:
 - **Java 21+** and **Maven 3.9+**
 - **Node.js 20+** and **npm 10+**
 
-### 1. Start the Java DDD Backend (port `8080`)
+### One-Command Full-Stack Start (FE + BE via WebSocket Proxy)
+```bash
+./start-dev.sh
+```
+Open **http://localhost:5173** — all gameplay, live jackpots, paytable, and RTP spec stream over WebSocket (`/ws/slot`).
+
+### Manual Startup (Two Terminals)
+
+#### 1. Start the Java DDD Backend (port `8080`)
 ```bash
 cd backend
 mvn spring-boot:run

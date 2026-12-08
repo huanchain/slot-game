@@ -8,6 +8,7 @@ import com.lostslot.application.command.ExecuteSpinCommand;
 import com.lostslot.application.command.InitSessionCommand;
 import com.lostslot.application.command.UpdateBetCommand;
 import com.lostslot.application.dto.PaytableView;
+import com.lostslot.application.dto.RtpSpecView;
 import com.lostslot.application.dto.SessionStateView;
 import com.lostslot.application.dto.SpinResultView;
 import com.lostslot.application.service.SlotGameApplicationService;
@@ -93,6 +94,7 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
                 case SET_BET -> handleSetBet(wsId, requestId, payload);
                 case DEPOSIT -> handleDeposit(wsId, requestId, payload);
                 case GET_PAYTABLE -> handleGetPaytable(wsId, requestId);
+                case GET_RTP -> handleGetRtp(wsId, requestId);
                 case GET_STATE -> handleGetState(wsId, requestId, payload);
                 case PING -> handlePing(wsId, requestId, payload);
                 default -> sendError(wsId, requestId, "UNSUPPORTED_ACTION",
@@ -161,6 +163,11 @@ public class SlotWebSocketHandler extends TextWebSocketHandler {
     private void handleGetPaytable(String wsId, String requestId) {
         PaytableView paytable = gameService.getPaytable();
         broadcaster.sendTo(wsId, WsEnvelope.of(WsMessageType.PAYTABLE, requestId, paytable));
+    }
+
+    private void handleGetRtp(String wsId, String requestId) {
+        RtpSpecView rtpSpec = gameService.getRtpSpec();
+        broadcaster.sendTo(wsId, WsEnvelope.of(WsMessageType.RTP_SPEC, requestId, rtpSpec));
     }
 
     private void handleGetState(String wsId, String requestId, JsonNode payload) {

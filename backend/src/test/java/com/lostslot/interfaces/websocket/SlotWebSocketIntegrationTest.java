@@ -97,13 +97,21 @@ class SlotWebSocketIntegrationTest {
             JsonNode rateErr = waitForType(incoming, "ERROR");
             assertThat(rateErr.path("payload").path("code").asText()).isEqualTo("RATE_LIMITED");
 
-            // 8. Fetch Paytable
+            // 8. Fetch Paytable and RTP Spec over WebSocket
             wsSession.sendMessage(new TextMessage("""
                     {"type":"GET_PAYTABLE","requestId":"req-4","payload":{}}
                     """));
             JsonNode paytable = waitForType(incoming, "PAYTABLE");
             assertThat(paytable.path("payload").path("symbols")).hasSize(10);
             assertThat(paytable.path("payload").path("paylines")).hasSize(20);
+
+            wsSession.sendMessage(new TextMessage("""
+                    {"type":"GET_RTP","requestId":"req-4b","payload":{}}
+                    """));
+            JsonNode rtpSpec = waitForType(incoming, "RTP_SPEC");
+            assertThat(rtpSpec.path("requestId").asText()).isEqualTo("req-4b");
+            assertThat(rtpSpec.path("payload").path("certifiedTotalRtpPercent").asDouble()).isEqualTo(97.19);
+            assertThat(rtpSpec.path("payload").path("reelStripLengths")).hasSize(5);
 
             // 9. Deposit funds + reject scientific-notation DoS payload
             wsSession.sendMessage(new TextMessage("""

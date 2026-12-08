@@ -8,6 +8,7 @@ import {
   type ConnectionStatus,
   type JackpotPool,
   type PaytableData,
+  type RtpSpecData,
   type SessionState,
   type SpinResult,
   type SymbolCode,
@@ -83,6 +84,7 @@ export function useSlotGame() {
   const [session, setSession] = useState<SessionState | null>(null);
   const [jackpots, setJackpots] = useState<JackpotPool>(DEFAULT_JACKPOTS);
   const [paytable, setPaytable] = useState<PaytableData | null>(null);
+  const [rtpSpec, setRtpSpec] = useState<RtpSpecData | null>(null);
   const [ticker, setTicker] = useState<BigWinBroadcast | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -261,6 +263,7 @@ export function useSlotGame() {
           const savedSessionId = safeReadSessionId();
           client.send('SESSION_INIT', savedSessionId ? { sessionId: savedSessionId } : {});
           client.send('GET_PAYTABLE', {});
+          client.send('GET_RTP', {});
         } else if (status === 'reconnecting' || status === 'disconnected') {
           // Recover cleanly if connection drops mid-spin before SPIN_RESULT arrives
           if (isSpinningRef.current && !pendingResultRef.current) {
@@ -293,6 +296,10 @@ export function useSlotGame() {
           }
           case 'PAYTABLE': {
             setPaytable(envelope.payload as PaytableData);
+            break;
+          }
+          case 'RTP_SPEC': {
+            setRtpSpec(envelope.payload as RtpSpecData);
             break;
           }
           case 'JACKPOT_UPDATE': {
@@ -480,6 +487,7 @@ export function useSlotGame() {
     session,
     jackpots,
     paytable,
+    rtpSpec,
     ticker,
     errorMessage,
     grid,

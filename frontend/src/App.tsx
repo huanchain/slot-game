@@ -112,6 +112,7 @@ export const App: React.FC = () => {
       <PaytableModal
         open={paytableOpen}
         paytable={game.paytable}
+        rtpSpec={game.rtpSpec}
         currentBet={game.session?.currentBet ?? 5}
         lineBet={game.session?.lineBet ?? 0.25}
         onClose={() => setPaytableOpen(false)}

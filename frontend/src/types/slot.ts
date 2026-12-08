@@ -127,6 +127,28 @@ export interface PaytableData {
   jackpotRule: string;
 }
 
+export interface RtpSpecData {
+  gameTitle: string;
+  mathModelVersion: string;
+  certifiedTotalRtpPercent: number;
+  confidenceInterval95Percent: number;
+  houseEdgePercent: number;
+  baseLineRtpPercent: number;
+  baseScatterRtpPercent: number;
+  freeSpinsRtpPercent: number;
+  jackpotRtpPercent: number;
+  hitFrequencyPercent: number;
+  freeSpinTriggerRatePercent: number;
+  volatilityRating: string;
+  standardDeviation: number;
+  maxObservedWinMultiplier: number;
+  paylineCount: number;
+  totalReelCombinations: number;
+  verifiedSampleSpins: number;
+  reelStripLengths: number[];
+  symbolCountsPerReel: Array<Record<string, number>>;
+}
+
 export interface BigWinBroadcast {
   playerId: string;
   winTier: string;
@@ -141,11 +163,13 @@ export type WsMessageType =
   | 'SET_BET'
   | 'DEPOSIT'
   | 'GET_PAYTABLE'
+  | 'GET_RTP'
   | 'GET_STATE'
   | 'PING'
   | 'SESSION_STATE'
   | 'SPIN_RESULT'
   | 'PAYTABLE'
+  | 'RTP_SPEC'
   | 'JACKPOT_UPDATE'
   | 'BIG_WIN_BROADCAST'
   | 'PONG'
