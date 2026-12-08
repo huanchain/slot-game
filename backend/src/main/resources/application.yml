@@ -1,0 +1,21 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: lost-slot-backend
+  mvc:
+    servlet:
+      load-on-startup: 1
+
+lostslot:
+  websocket:
+    allowed-origins: "*"
+  game:
+    initial-balance: 1000.00
+    default-bet: 5.00
+    max-history-size: 30
+
+logging:
+  level:
+    com.lostslot: INFO
